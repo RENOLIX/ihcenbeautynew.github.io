@@ -1,22 +1,45 @@
 # ihcen beauty
 
-Site de la boutique ihcen beauty, en version statique pour GitHub Pages (converti depuis WordPress / WooCommerce).
+Boutique ihcen beauty sur GitHub Pages, avec son admin et ses comptes clientes sur Firebase (projet `ihcen-beauty`, offre gratuite).
 
-Adresse : https://renolix.github.io/ihcenbeautynew.github.io/
-
-## Fonctionnement des commandes
-
-GitHub Pages n'a pas de serveur. Le panier est gardé dans le navigateur de la cliente, et la commande est envoyée par WhatsApp (ou par e-mail) avec les produits, l'adresse, les frais de livraison et le total. Aucune commande n'est enregistrée sur le site.
-
-## Modifier le site
-
-| Quoi | Où |
+| | Adresse |
 | --- | --- |
-| Numéro WhatsApp, téléphone, e-mail des commandes | `assets/shop-data.js` |
-| Tarifs de livraison par wilaya | `assets/shop-data.js`, partie `livraison` |
-| Prix d'un produit | `assets/shop-data.js` **et** les pages où le prix est affiché (accueil, boutique, contact, catégorie, fiches produit) |
-| Mettre un produit en rupture | `assets/shop-data.js`, `"stock": false` (il ne peut plus être commandé) |
-| Panier, commande, recherche | `assets/shop.js` |
+| Boutique | https://renolix.github.io/ihcenbeautynew.github.io/ |
+| Admin | https://renolix.github.io/ihcenbeautynew.github.io/admin/ |
+
+## Tout se modifie dans l'admin
+
+| Quoi | Page de l'admin |
+| --- | --- |
+| Commandes, suivi, fichier d'importation Yalidine | Commandes |
+| Clientes qui ont laissé leur numéro sans valider | Paniers abandonnés |
+| Comptes clientes et historique d'achat | Clientes |
+| Formulaire de contact et newsletter | Messages |
+| Produits, prix, photos, stock, catégories, marques | Produits, Stock, Catégories, Marques |
+| Tarifs de livraison des 58 wilayas | Livraison |
+| Textes et photos des pages | Textes et photos |
+| Téléphone, WhatsApp, e-mail, réseaux sociaux | Coordonnées |
+| Accès des employés | Équipe |
+
+Les changements apparaissent sur le site sans rien republier.
+
+## Organisation du code
+
+| Dossier | Contenu |
+| --- | --- |
+| `public/` | Pages du site (converties depuis WordPress), servies telles quelles |
+| `public/assets/shop.js` | Panier, commande, recherche, affichage du catalogue |
+| `src/shop/` | Lien entre la boutique et Firebase, comptes clientes |
+| `src/admin/`, `admin/` | Admin (React) |
+| `src/seed.json` | Catalogue de départ, copié dans la base au premier lancement |
+| `src/firebase-config.js` | Clé publique du projet Firebase |
+| `firestore.rules` | Règles de sécurité de la base |
+
+Si la base ne répond pas, la boutique garde ses données de départ et la commande part par WhatsApp.
+
+## Publier
+
+Chaque envoi sur `main` publie le site tout seul (`.github/workflows/deploy.yml`). Les règles de sécurité se publient avec `firebase deploy --only firestore:rules --project ihcen-beauty`.
 
 ## Nom de domaine
 

@@ -1,0 +1,123 @@
+rules_version = '2';
+
+// ihcen beauty : règles de sécurité Firestore.
+// Le site (public) lit le catalogue et dépose commandes et messages ; chaque cliente voit son compte ; seule l’équipe gère.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function staffPath() { return /databases/$(database)/documents/staff/$(request.auth.uid); }
+    function isStaff() { return signedIn() && exists(staffPath()); }
+    function isAdmin() { return isStaff() && get(staffPath()).data.role == 'admin'; }
+    function str(v, max) { return v is string && v.size() <= max; }
+
+    // Catalogue : fiches complètes + catalogue publié (un seul document lu par le site)
+    match /products/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    match /pub/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+    // Photos envoyées depuis l’admin (compressées dans la base, pas de Storage payant)
+    match /media/{id} {
+      allow get: if true;
+      allow list, delete: if isStaff();
+      allow create, update: if isStaff() && str(request.resource.data.data, 1000000);
+    }
+    // Catégories, marques, tarifs, coordonnées, textes du site
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin() || (isStaff() && id == 'brands');
+    }
+
+    // Commandes : la cliente crée (formulaire vérifié) et relit les siennes, l’équipe traite, l’admin supprime
+    match /orders/{id} {
+      allow create: if validOrder(id, request.resource.data);
+      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow update: if isStaff();
+      allow delete: if isAdmin();
+    }
+    function validOrder(id, d) {
+      return d.keys().hasOnly(['number', 'status', 'stockApplied', 'uid', 'customer', 'shipping', 'items', 'subtotal', 'total', 'note', 'lang', 'createdAt'])
+        && d.number == id && id.matches('^IHB-[0-9]{6}-[0-9]{4}$')
+        && d.status == 'nouvelle' && d.stockApplied == false && d.createdAt == request.time
+        && (d.uid == null || (signedIn() && d.uid == request.auth.uid))
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 60
+        && d.subtotal is number && d.subtotal > 0 && d.total is number && d.total >= d.subtotal && d.total < 100000000
+        && d.customer.keys().hasOnly(['fullName', 'phone', 'email'])
+        && str(d.customer.fullName, 120) && d.customer.fullName.size() > 1
+        && d.customer.phone is string && d.customer.phone.matches('^0[5-7][0-9]{8}$') && str(d.customer.email, 120)
+        && d.shipping.keys().hasOnly(['wilayaCode', 'wilaya', 'commune', 'address', 'mode', 'fee', 'fullName'])
+        && d.shipping.wilayaCode is number && str(d.shipping.wilaya, 80) && str(d.shipping.commune, 80) && str(d.shipping.address, 200)
+        && d.shipping.mode in ['domicile', 'bureau'] && d.shipping.fee is number && str(d.shipping.get('fullName', ''), 120)
+        && str(d.lang, 5) && (d.note == null || str(d.note, 1000));
+    }
+    // Notes internes sur les commandes : jamais visibles par la cliente
+    match /orderNotes/{id} {
+      allow read, write: if isStaff();
+    }
+
+    // Paniers abandonnés : le site dépose sans pouvoir relire, l’équipe lit et traite
+    match /carts/{id} {
+      allow create: if id.matches('^[a-z0-9]{8,32}$') && validCart(request.resource.data)
+        && request.resource.data.done == false && request.resource.data.state == 'nouveau' && request.resource.data.first == request.time;
+      allow update: if isStaff() || (validCart(request.resource.data) && resource.data.done == false
+        && request.resource.data.state == resource.data.state && request.resource.data.first == resource.data.first);
+      allow read, delete: if isStaff();
+    }
+    function validCart(d) {
+      return d.keys().hasOnly(['name', 'phone', 'wilaya', 'commune', 'mode', 'address', 'note', 'lang', 'items', 'subtotal', 'total', 'first', 'last', 'done', 'order', 'state', 'by'])
+        && d.phone is string && d.phone.matches('^0[5-7][0-9]{8}$')
+        && str(d.name, 80) && str(d.wilaya, 60) && str(d.commune, 80) && str(d.address, 200) && str(d.note, 300)
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 30
+        && d.subtotal is number && d.total is number && d.done is bool && str(d.get('order', ''), 40) && d.last == request.time;
+    }
+
+    // Comptes clientes (inscription immédiate, sans e-mail de confirmation)
+    match /customers/{uid} {
+      allow read: if isStaff() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if signedIn() && request.auth.uid == uid && validCustomer(request.resource.data);
+      allow delete: if isAdmin();
+    }
+    function validCustomer(d) {
+      return d.keys().hasOnly(['name', 'phone', 'email', 'wilaya', 'commune', 'address', 'createdAt', 'updatedAt'])
+        && str(d.name, 120) && d.phone is string && d.phone.matches('^0[5-7][0-9]{8}$') && d.email == request.auth.token.email
+        && (d.get('wilaya', null) == null || d.wilaya is number) && str(d.get('commune', ''), 80) && str(d.get('address', ''), 200)
+        && d.createdAt is timestamp && d.updatedAt == request.time;
+    }
+
+    // Messages du formulaire de contact et inscriptions à la newsletter
+    match /messages/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'email', 'wilaya', 'text', 'state', 'createdAt'])
+        && str(request.resource.data.name, 120) && str(request.resource.data.phone, 20) && str(request.resource.data.email, 120)
+        && str(request.resource.data.wilaya, 60) && str(request.resource.data.text, 3000)
+        && request.resource.data.state == 'nouveau' && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if isStaff();
+    }
+    match /newsletter/{email} {
+      allow create: if request.resource.data.keys().hasOnly(['email', 'createdAt']) && request.resource.data.email == email
+        && email.size() <= 120 && email.matches('^[^@/ ]+@[^@/ ]+[.][^@/ ]+$') && request.resource.data.createdAt == request.time;
+      allow read, delete: if isStaff();
+    }
+
+    // Équipe : le premier administrateur se crée une seule fois, avec le code du lien d’ouverture ; ensuite les admins gèrent
+    match /staff/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isStaff());
+      allow create: if isAdmin() || (
+        signedIn() && request.auth.uid == uid && request.resource.data.role == 'admin'
+        && !exists(/databases/$(database)/documents/meta/setup)
+        && existsAfter(/databases/$(database)/documents/meta/setup)
+      );
+      allow update, delete: if isAdmin();
+    }
+    match /meta/{id} {
+      allow read: if true;
+      allow create: if id == 'setup' && signedIn()
+        && request.resource.data.keys().hasOnly(['by', 'at', 'code'])
+        && request.resource.data.by == request.auth.uid
+        && hashing.sha256(request.resource.data.code).toHexString().lower() == '95861b253a2552b88becf1beb038cae310e8ebe846ff5152a551f1ae1d3ec4ab'
+        && getAfter(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'admin';
+    }
+  }
+}
