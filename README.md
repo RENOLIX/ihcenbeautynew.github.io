@@ -4,8 +4,8 @@ Boutique ihcen beauty sur GitHub Pages, avec son admin et ses comptes clientes s
 
 | | Adresse |
 | --- | --- |
-| Boutique | https://renolix.github.io/ihcenbeautynew.github.io/ |
-| Admin | https://renolix.github.io/ihcenbeautynew.github.io/admin/ |
+| Boutique | https://ihcenbeauty.store/ |
+| Admin | https://ihcenbeauty.store/admin/ |
 
 ## Tout se modifie dans l'admin
 
