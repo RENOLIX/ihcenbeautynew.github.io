@@ -116,7 +116,9 @@ service cloud.firestore {
       allow create: if id == 'setup' && signedIn()
         && request.resource.data.keys().hasOnly(['by', 'at', 'code'])
         && request.resource.data.by == request.auth.uid
-        && hashing.sha256(request.resource.data.code).toHexString().lower() == '95861b253a2552b88becf1beb038cae310e8ebe846ff5152a551f1ae1d3ec4ab'
+        // compte principal de la boutique, ou code du lien d’ouverture
+        && (request.auth.uid == 'Doxg26hgZBTe8tqSpAHao83AYYi2'
+          || hashing.sha256(request.resource.data.code).toHexString().lower() == '95861b253a2552b88becf1beb038cae310e8ebe846ff5152a551f1ae1d3ec4ab')
         && getAfter(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role == 'admin';
     }
   }

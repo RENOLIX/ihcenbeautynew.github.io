@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { authMessage, useSession } from './session.jsx';
 import { Btn, Field } from './kit.jsx';
 import { Icon } from './icons.jsx';
@@ -26,8 +26,10 @@ function Password({ id, value, onChange, autoComplete }) {
 
 export default function Login() {
   const s = useSession();
-  const setup = s.setupDone === false;
-  const resume = setup && Boolean(s.user) && !s.staff; // compte créé, droits pas encore donnés
+  const [already, setAlready] = useState(false); // « J’ai déjà un compte »
+  const opening = s.setupDone === false;
+  const resume = opening && Boolean(s.user) && !s.staff; // compte créé, droits pas encore donnés
+  const setup = opening && (resume || !already);
   const [mode, setMode] = useState('in'); // in | reset
   const [name, setName] = useState(s.user?.displayName || '');
   const [email, setEmail] = useState('');
@@ -37,6 +39,8 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+
+  const tried = useRef(false);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -48,6 +52,7 @@ export default function Login() {
       if (!resume && password !== confirm) return setError('Les deux mots de passe ne sont pas identiques.');
     }
     setBusy(true);
+    tried.current = true;
     try {
       if (setup) {
         await s.setupFirstAdmin({ name, email, password, code: readCode(code) });
@@ -62,7 +67,18 @@ export default function Login() {
     }
   };
 
-  const noAccess = !busy && s.user && !s.staff && !setup;
+  // Compte déjà créé mais droits manquants : on termine tout seul, sans rien redemander.
+  useEffect(() => {
+    if (!resume || busy || tried.current) return;
+    tried.current = true;
+    setBusy(true);
+    s.setupFirstAdmin({ name: s.user.displayName || s.user.email.split('@')[0], email: s.user.email, code: readCode(code) })
+      .then(() => { if (LINK_CODE) window.history.replaceState(null, '', window.location.pathname + window.location.hash); })
+      .catch((err) => { if (!String(err?.code).includes('permission')) setError(`${authMessage(err)} (${err?.code || 'inconnu'})`); })
+      .finally(() => setBusy(false));
+  }, [resume, busy, code, s]);
+
+  const noAccess = !busy && s.user && !s.staff && !opening;
 
   return (
     <div className="alogin">
@@ -89,7 +105,8 @@ export default function Login() {
           <form className="alogin__card" onSubmit={submit} noValidate>
             <h1 className="alogin__title">{resume ? 'Terminer la création' : setup ? 'Créer le compte administrateur' : mode === 'reset' ? 'Mot de passe oublié' : 'Connexion'}</h1>
             <p className="alogin__lead">
-              {resume ? <>Le compte <b>{s.user.email}</b> est créé. Il reste à lui donner les droits d’administrateur.</>
+              {resume && busy ? 'Un instant, nous préparons votre espace. Ne fermez pas cette page.'
+                : resume ? <>Le compte <b>{s.user.email}</b> est créé. Il reste à lui donner les droits d’administrateur.</>
                 : setup ? 'Premier lancement : ce compte aura tous les droits. Vous ajouterez ensuite vos employés depuis la page Équipe.'
                 : mode === 'reset' ? 'Saisissez l’e-mail du compte : vous recevrez un lien pour choisir un nouveau mot de passe.'
                   : 'Accès réservé à l’équipe ihcen beauty.'}
@@ -115,6 +132,7 @@ export default function Login() {
               {resume ? 'Terminer et entrer' : setup ? 'Créer le compte et entrer' : mode === 'reset' ? 'Envoyer le lien' : 'Se connecter'}
             </Btn>
             {resume && !busy && <button type="button" className="alogin__switch" onClick={s.logout}>Utiliser un autre compte</button>}
+            {setup && !resume && <button type="button" className="alogin__switch" onClick={() => { setAlready(true); setError(''); }}>J’ai déjà un compte : me connecter</button>}
             {!setup && (
               <button type="button" className="alogin__switch" onClick={() => { setMode(mode === 'reset' ? 'in' : 'reset'); setError(''); setInfo(''); }}>
                 {mode === 'reset' ? 'Retour à la connexion' : 'Mot de passe oublié ?'}
