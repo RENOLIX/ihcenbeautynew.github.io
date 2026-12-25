@@ -32,6 +32,7 @@ export function SessionProvider({ children }) {
   const [staffError, setStaffError] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [setupDone, setSetupDone] = useState(undefined);
+  const [opening, setOpening] = useState(false); // création du premier compte en cours
 
   useEffect(() => onAuthStateChanged(auth, (u) => setUser(u || null)), []);
 
@@ -91,23 +92,37 @@ export function SessionProvider({ children }) {
   const logout = useCallback(() => signOut(auth), []);
   const resetPassword = useCallback((email) => sendPasswordResetEmail(auth, email.trim()), []);
 
-  /** Premier lancement : crée le compte administrateur (code du lien d'ouverture exigé), puis copie le catalogue du site. */
+  /** Premier lancement : crée le compte administrateur (code du lien d'ouverture exigé), puis copie le catalogue du site.
+      Si un compte est déjà connecté (essai précédent interrompu), on lui donne simplement les droits. */
   const setupFirstAdmin = useCallback(async ({ name, email, password, code }) => {
-    let cred;
+    setOpening(true); // garde l'écran en place : un refus doit rester lisible
     try {
-      cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    } catch (e) {
-      // compte créé lors d'un essai précédent : on reprend avec le même mot de passe
-      if (!String(e?.code).includes('email-already-in-use')) throw e;
-      cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      let account = auth.currentUser;
+      if (!account) {
+        try {
+          account = (await createUserWithEmailAndPassword(auth, email.trim(), password)).user;
+        } catch (e) {
+          // compte créé lors d'un essai précédent : on reprend avec le même mot de passe
+          if (!String(e?.code).includes('email-already-in-use')) throw e;
+          account = (await signInWithEmailAndPassword(auth, email.trim(), password)).user;
+        }
+      }
+      await updateProfile(account, { displayName: name.trim() }).catch(() => {});
+      for (let n = 0; ; n += 1) {
+        await account.getIdToken(true).catch(() => {});
+        const b = writeBatch(db);
+        b.set(doc(db, 'staff', account.uid), { name: name.trim(), email: account.email, role: 'admin', createdAt: serverTimestamp() });
+        b.set(doc(db, 'meta', 'setup'), { by: account.uid, at: serverTimestamp(), code: String(code || '').trim() });
+        try { await b.commit(); break; } catch (e) {
+          // juste après l'inscription, la base peut refuser une première fois (jeton pas encore reçu)
+          if (n >= 2 || !String(e?.code).includes('permission')) throw e;
+          await new Promise((r) => { setTimeout(r, 700); });
+        }
+      }
+      await seedShop().catch(() => {}); // sinon : bouton « Copier le catalogue » du tableau de bord
+    } finally {
+      setOpening(false);
     }
-    await updateProfile(cred.user, { displayName: name.trim() }).catch(() => {});
-    await cred.user.getIdToken(true).catch(() => {});
-    const b = writeBatch(db);
-    b.set(doc(db, 'staff', cred.user.uid), { name: name.trim(), email: email.trim().toLowerCase(), role: 'admin', createdAt: serverTimestamp() });
-    b.set(doc(db, 'meta', 'setup'), { by: cred.user.uid, at: serverTimestamp(), code: String(code || '').trim() });
-    await b.commit();
-    await seedShop().catch(() => {}); // sinon : bouton « Copier le catalogue » du tableau de bord
   }, []);
 
   /** Ajoute un membre de l'équipe sans déconnecter l'admin (application Firebase secondaire),
@@ -137,12 +152,12 @@ export function SessionProvider({ children }) {
   const setRole = useCallback((uid, role) => updateDoc(doc(db, 'staff', uid), { role }), []);
 
   const value = useMemo(() => ({
-    loading: user === undefined || setupDone === undefined || (user && staff === undefined),
+    loading: user === undefined || setupDone === undefined || (user && staff === undefined && !opening),
     user, staff, setupDone, staffError, retry: () => setAttempt((n) => n + 1),
     isAdmin: staff?.role === 'admin',
     me: staff ? { uid: staff.uid, name: staff.name, email: staff.email } : null,
     signIn, logout, resetPassword, setupFirstAdmin, addStaff, removeStaff, setRole,
-  }), [user, staff, setupDone, staffError, signIn, logout, resetPassword, setupFirstAdmin, addStaff, removeStaff, setRole]);
+  }), [user, staff, setupDone, staffError, opening, signIn, logout, resetPassword, setupFirstAdmin, addStaff, removeStaff, setRole]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

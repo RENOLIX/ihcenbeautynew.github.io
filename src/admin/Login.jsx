@@ -8,6 +8,9 @@ import logoColor from './assets/logo-couleur.png';
 // Le lien d'ouverture (…/admin/?code=…) porte le code qui autorise la création du premier compte.
 const LINK_CODE = new URLSearchParams(window.location.search).get('code') || '';
 
+// On accepte le code seul ou le lien complet collé dans le champ.
+const readCode = (v) => (/[?&]code=([\w-]+)/.exec(v) || [])[1] || v.trim();
+
 function Password({ id, value, onChange, autoComplete }) {
   const [show, setShow] = useState(false);
   return (
@@ -24,8 +27,9 @@ function Password({ id, value, onChange, autoComplete }) {
 export default function Login() {
   const s = useSession();
   const setup = s.setupDone === false;
+  const resume = setup && Boolean(s.user) && !s.staff; // compte créé, droits pas encore donnés
   const [mode, setMode] = useState('in'); // in | reset
-  const [name, setName] = useState('');
+  const [name, setName] = useState(s.user?.displayName || '');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -39,14 +43,14 @@ export default function Login() {
     setError(''); setInfo('');
     if (setup) {
       if (name.trim().length < 2) return setError('Indiquez votre nom.');
-      if (password.length < 8) return setError('Choisissez un mot de passe d’au moins 8 caractères.');
+      if (!resume && password.length < 8) return setError('Choisissez un mot de passe d’au moins 8 caractères.');
       if (!code.trim()) return setError('Ouvrez cette page avec le lien d’ouverture complet : il contient le code.');
-      if (password !== confirm) return setError('Les deux mots de passe ne sont pas identiques.');
+      if (!resume && password !== confirm) return setError('Les deux mots de passe ne sont pas identiques.');
     }
     setBusy(true);
     try {
       if (setup) {
-        await s.setupFirstAdmin({ name, email, password, code });
+        await s.setupFirstAdmin({ name, email, password, code: readCode(code) });
         if (LINK_CODE) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
       }
       else if (mode === 'reset') { await s.resetPassword(email); setInfo('Si ce compte existe, un lien de réinitialisation vient d’être envoyé par e-mail.'); }
@@ -58,7 +62,7 @@ export default function Login() {
     }
   };
 
-  const noAccess = !busy && s.user && !s.staff;
+  const noAccess = !busy && s.user && !s.staff && !setup;
 
   return (
     <div className="alogin">
@@ -83,32 +87,34 @@ export default function Login() {
           </div>
         ) : (
           <form className="alogin__card" onSubmit={submit} noValidate>
-            <h1 className="alogin__title">{setup ? 'Créer le compte administrateur' : mode === 'reset' ? 'Mot de passe oublié' : 'Connexion'}</h1>
+            <h1 className="alogin__title">{resume ? 'Terminer la création' : setup ? 'Créer le compte administrateur' : mode === 'reset' ? 'Mot de passe oublié' : 'Connexion'}</h1>
             <p className="alogin__lead">
-              {setup ? 'Premier lancement : ce compte aura tous les droits. Vous ajouterez ensuite vos employés depuis la page Équipe.'
+              {resume ? <>Le compte <b>{s.user.email}</b> est créé. Il reste à lui donner les droits d’administrateur.</>
+                : setup ? 'Premier lancement : ce compte aura tous les droits. Vous ajouterez ensuite vos employés depuis la page Équipe.'
                 : mode === 'reset' ? 'Saisissez l’e-mail du compte : vous recevrez un lien pour choisir un nouveau mot de passe.'
                   : 'Accès réservé à l’équipe ihcen beauty.'}
             </p>
-            {setup && !LINK_CODE && (
+            {setup && (!LINK_CODE || resume) && (
               <Field label="Code d’ouverture" hint="Il se trouve à la fin du lien d’ouverture reçu.">{(id) => <input id={id} className="ainput" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" required />}</Field>
             )}
             {setup && (
               <Field label="Votre nom">{(id) => <input id={id} className="ainput" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required />}</Field>
             )}
-            <Field label="E-mail">{(id) => <input id={id} className="ainput" type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete={setup ? 'email' : 'username'} required />}</Field>
-            {mode !== 'reset' && (
+            {!resume && <Field label="E-mail">{(id) => <input id={id} className="ainput" type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete={setup ? 'email' : 'username'} required />}</Field>}
+            {mode !== 'reset' && !resume && (
               <Field label="Mot de passe" hint={setup ? '8 caractères minimum. Notez-le en lieu sûr.' : undefined}>
                 {(id) => <Password id={id} value={password} onChange={setPassword} autoComplete={setup ? 'new-password' : 'current-password'} />}
               </Field>
             )}
-            {setup && (
+            {setup && !resume && (
               <Field label="Confirmer le mot de passe">{(id) => <Password id={id} value={confirm} onChange={setConfirm} autoComplete="new-password" />}</Field>
             )}
             {error && <p className="alogin__error" role="alert"><Icon name="alert" size={17} /> {error}</p>}
             {info && <p className="alogin__info" role="status"><Icon name="check" size={17} /> {info}</p>}
             <Btn type="submit" size="lg" busy={busy} className="alogin__submit">
-              {setup ? 'Créer le compte et entrer' : mode === 'reset' ? 'Envoyer le lien' : 'Se connecter'}
+              {resume ? 'Terminer et entrer' : setup ? 'Créer le compte et entrer' : mode === 'reset' ? 'Envoyer le lien' : 'Se connecter'}
             </Btn>
+            {resume && !busy && <button type="button" className="alogin__switch" onClick={s.logout}>Utiliser un autre compte</button>}
             {!setup && (
               <button type="button" className="alogin__switch" onClick={() => { setMode(mode === 'reset' ? 'in' : 'reset'); setError(''); setInfo(''); }}>
                 {mode === 'reset' ? 'Retour à la connexion' : 'Mot de passe oublié ?'}
